@@ -436,8 +436,10 @@ if __name__ == '__main__':
             
             loss = angle_loss + 5*center_x_loss + 5*center_y_loss + center_z_loss + h_loss + w_loss + l_loss
             total_loss_eval += loss.item()
-            total_mIoU += mIoU
-            total_mIoU_2d += mIoU_2d
+            # Keep running metrics on the CPU as Python floats. Retaining CUDA
+            # tensors here prevents NumPy checkpoint metadata from being saved.
+            total_mIoU += mIoU.item()
+            total_mIoU_2d += mIoU_2d.item()
             label_dim = 2
             labels_boxes.append(lbls.cpu().numpy().reshape(label_dim,7))
             # print(labels_boxes)
@@ -488,8 +490,8 @@ if __name__ == '__main__':
                 # inference script and periodic checkpoints.
                 torch.save(classifier, best_model_path)
                 np.save(best_metrics_path, np.array([
-                    epoch + 1, mAP, total_mIoU / (batch + 1),
-                    total_mIoU_2d / (batch + 1)
+                    epoch + 1, float(mAP), float(total_mIoU / (batch + 1)),
+                    float(total_mIoU_2d / (batch + 1))
                 ], dtype=np.float32))
                 best_map = mAP
                 print('New best model: epoch %d | mAP: %.6f | saved to %s' % (
