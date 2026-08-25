@@ -1,15 +1,17 @@
 import numpy as np
 from torch.utils.data import Dataset
+from config import Config
 
 class Radardata(Dataset):
     
     def __init__(self, n_points,isValidation):
 
      
-        self.inputs = np.load('input_files/inputs.npy')
-        self.labels = np.load('input_files/labels.npy')
-        self.val_indices = np.load('input_files/val_indices.npy')
-        self.train_indices = np.load('input_files/train_indices.npy')
+        input_dir = Config().input_dir
+        self.inputs = np.load(input_dir + '/inputs.npy')
+        self.labels = np.load(input_dir + '/labels.npy')
+        self.val_indices = np.load(input_dir + '/val_indices.npy')
+        self.train_indices = np.load(input_dir + '/train_indices.npy')
         
         self.isValidation = isValidation
 

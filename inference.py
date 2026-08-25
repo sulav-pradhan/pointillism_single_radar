@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Run RP-net inference for one synchronized pair of radar CSV files.
+"""Run no-potential RP-net inference for one radar CSV file.
 
 Example:
     python3 inference.py --checkpoint models/epoch_199.pth \
-        --radar0 data/scene13/radar_0/000000.csv \
-        --radar1 data/scene13/radar_1/000000.csv \
+        --radar data/scene13/radar_0/000000.csv --sensor 0 \
         --output predictions/scene13_000000.json
 
 The checkpoint and CUDA extensions must be compatible with the environment used
@@ -20,14 +19,13 @@ import numpy as np
 import pandas as pd
 import torch
 
-from pointillism import pointillism
 from net.refinement import Refinement
 import lib.utils.iou3d.iou3d_utils as iou3d_utils
 import lib.utils.kitti_utils as kitti_utils
 
 
 N_POINTS = 70
-N_CHANNELS = 8
+N_CHANNELS = 7
 MIN_POINTS = 20
 
 
@@ -53,18 +51,12 @@ def read_radar_csv(path, sensor_offset):
     return points[(points[:, 2] > -1) & (points[:, 2] < 2)]
 
 
-def prepare_input(radar0_path, radar1_path, seed):
-    """Create the one (70, 8) RP-net input array from two radar frames."""
-    radar0 = read_radar_csv(radar0_path, sensor_offset=-0.51)
-    radar1 = read_radar_csv(radar1_path, sensor_offset=0.51)
-
-    generator = pointillism()
-    potential0, potential1 = generator.find_llpc(radar0, radar1, 0.5, 1, True)
-    radar0 = np.hstack((radar0, potential0.reshape(-1, 1),
-                        np.tile([1, 0], (radar0.shape[0], 1))))
-    radar1 = np.hstack((radar1, potential1.reshape(-1, 1),
-                        np.tile([0, 1], (radar1.shape[0], 1))))
-    points = np.concatenate((radar0, radar1), axis=0)
+def prepare_input(radar_path, sensor, seed):
+    """Create one (70, 7) RP-net input array from one radar frame."""
+    sensor_offset = -0.51 if sensor == 0 else 0.51
+    points = read_radar_csv(radar_path, sensor_offset=sensor_offset)
+    source_flags = np.tile([1, 0] if sensor == 0 else [0, 1], (points.shape[0], 1))
+    points = np.hstack((points, source_flags))
     points[:, 0] = -points[:, 0]
 
     if len(points) < MIN_POINTS:
@@ -136,10 +128,11 @@ def predict(model, points, device, score_threshold, nms_threshold):
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Run RP-net on one radar_0/radar_1 frame pair.")
+    parser = argparse.ArgumentParser(description="Run no-potential RP-net on one radar frame.")
     parser.add_argument("--checkpoint", required=True, help="Path to a trained .pth checkpoint")
-    parser.add_argument("--radar0", required=True, help="Path to the radar_0 CSV frame")
-    parser.add_argument("--radar1", required=True, help="Path to the synchronized radar_1 CSV frame")
+    parser.add_argument("--radar", required=True, help="Path to the radar CSV frame")
+    parser.add_argument("--sensor", required=True, type=int, choices=(0, 1),
+                        help="Radar source: 0 for radar_0 or 1 for radar_1")
     parser.add_argument("--output", required=True, help="JSON file to create")
     parser.add_argument("--seed", type=int, default=0, help="Sampling seed (default: 0)")
     parser.add_argument("--score-threshold", type=float, default=0.0,
@@ -151,7 +144,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    paths = [Path(args.checkpoint), Path(args.radar0), Path(args.radar1)]
+    paths = [Path(args.checkpoint), Path(args.radar)]
     missing = [str(path) for path in paths if not path.is_file()]
     if missing:
         raise FileNotFoundError("Missing required file(s): " + ", ".join(missing))
@@ -159,15 +152,16 @@ def main():
         raise RuntimeError("RP-net requires a CUDA-capable PyTorch installation and GPU")
 
     device = torch.device("cuda")
-    points = prepare_input(args.radar0, args.radar1, args.seed)
+    points = prepare_input(args.radar, args.sensor, args.seed)
     model = load_model(args.checkpoint, device)
     predictions = predict(model, points, device, args.score_threshold, args.nms_threshold)
 
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     result = {
-        "radar0": str(Path(args.radar0)),
-        "radar1": str(Path(args.radar1)),
+        "radar": str(Path(args.radar)),
+        "sensor": args.sensor,
+        "input_format": "[x, y, z, radar_feature_1, radar_feature_2, is_radar_0, is_radar_1]",
         "box_format": "[x, y, z, h, w, l, yaw]",
         "score_type": "foreground softmax probability",
         "predictions": predictions,

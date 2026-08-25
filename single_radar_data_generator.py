@@ -2,15 +2,12 @@
 """Generate RP-net-compatible training/evaluation inputs from one radar.
 
 The original data_generator.py combines radar_0 and radar_1.  This script
-keeps the identical input layout required by RP-net (70 points x 8 channels)
-but uses one selected radar only:
+creates the single-radar, no-potential input layout required by this setup
+(70 points x 7 channels):
 
-    [x, y, z, radar_feature_1, radar_feature_2, potential, is_radar_0, is_radar_1]
+    [x, y, z, radar_feature_1, radar_feature_2, is_radar_0, is_radar_1]
 
-There is no cross-radar observation in this setting. DBSCAN-clustered points
-receive the configurable ``potential`` value (1.0 by default, matching
-find_llpc's missing-radar fallback); DBSCAN noise points are retained with a
-potential of 0.0.
+There is no cross-radar potential calculation in this setting.
 
 Example:
     python3 single_radar_data_generator.py --sensor 0
@@ -26,12 +23,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pointillism import pointillism
-
 
 N_POINTS = 70
 MIN_POINTS = 20
-N_CHANNELS = 8
+N_CHANNELS = 7
 DEFAULT_VALIDATION_SCENES = {16, 19, 20, 34, 36, 38, 41, 43, 50, 55, 58}
 
 
@@ -75,22 +70,7 @@ def filter_points(points, radius=0.5):
     return points[distance > radius]
 
 
-def get_dbscan_noise_mask(points, eps, min_samples):
-    """Return the DBSCAN noise mask produced by pointillism.py.
-
-    LLP projects points onto the ground plane before calling
-    ``get_centroids_dbscan``.  The same projection is used here so clustering
-    is based on the horizontal point arrangement, not height.
-    """
-    projected_points = points.copy()
-    projected_points[:, 2] = 0
-    _, _, _, _, labels = pointillism().get_centroids_dbscan(
-        projected_points[:, :3], eps, min_samples
-    )
-    return labels == -1
-
-
-def read_single_radar_frame(csv_path, sensor, potential, dbscan_eps, dbscan_min_samples):
+def read_single_radar_frame(csv_path, sensor):
     """Reproduce the selected-radar preprocessing from data_generator.py."""
     radar = pd.read_csv(csv_path, delimiter=",").values
     if radar.ndim != 2 or radar.shape[1] < 10:
@@ -102,21 +82,11 @@ def read_single_radar_frame(csv_path, sensor, potential, dbscan_eps, dbscan_min_
     points[:, 2] = -radar[:, 4]
     points = filter_points(points)
     points = points[(points[:, 2] > -1) & (points[:, 2] < 2)]
-    if len(points):
-        noise_mask = get_dbscan_noise_mask(points, dbscan_eps, dbscan_min_samples)
-    else:
-        noise_mask = np.empty(0, dtype=bool)
-
     if sensor == 0:
         source_flags = np.tile([1.0, 0.0], (len(points), 1))
     else:
         source_flags = np.tile([0.0, 1.0], (len(points), 1))
-    # Retain all points. DBSCAN noise is communicated to RP-net through the
-    # potential channel rather than being discarded; clustered points receive
-    # the configured single-radar potential and isolated points receive 0.0.
-    point_potential = np.full((len(points), 1), potential, dtype=np.float32)
-    point_potential[noise_mask] = 0.0
-    points = np.hstack((points, point_potential, source_flags))
+    points = np.hstack((points, source_flags))
 
     # The original pipeline applies this coordinate convention only after
     # combining the two radars; it must remain present for one-radar inputs.
@@ -150,12 +120,6 @@ def parse_args():
                         help="Scene numbers, e.g. 13-60 or 13,14,20 (default: 13-60)")
     parser.add_argument("--output-dir", type=Path, default=Path("single_radar_input_files"),
                         help="Output folder (default: single_radar_input_files)")
-    parser.add_argument("--potential", type=float, default=1.0,
-                        help="Constant LLP/potential feature for one-radar data (default: 1.0)")
-    parser.add_argument("--dbscan-eps", type=float, default=0.5,
-                        help="DBSCAN neighbourhood radius used by pointillism.py (default: 0.5)")
-    parser.add_argument("--dbscan-min-samples", type=int, default=2,
-                        help="Minimum points per DBSCAN cluster; DBSCAN noise receives potential 0.0 (default: 2)")
     parser.add_argument("--seed", type=int, default=0, help="Seed for point sampling and train shuffle")
     parser.add_argument("--validation-scenes", type=parse_scene_numbers,
                         default=sorted(DEFAULT_VALIDATION_SCENES),
@@ -185,10 +149,7 @@ def main():
                 continue
             try:
                 points = fixed_size_points(
-                    read_single_radar_frame(
-                        csv_path, args.sensor, args.potential,
-                        args.dbscan_eps, args.dbscan_min_samples
-                    ), rng
+                    read_single_radar_frame(csv_path, args.sensor), rng
                 )
                 if points is None:
                     skipped["too_few_points"] += 1

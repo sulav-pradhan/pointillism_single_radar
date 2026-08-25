@@ -15,5 +15,6 @@ class Config():
         self.momentum = 0.9
         self.mgpu = False
         self.gpuids = 0
-        self.nchannels = 8
+        self.nchannels = 7
+        self.input_dir = './single_radar_input_files'
         

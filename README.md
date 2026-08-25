@@ -33,6 +33,32 @@ About `300` frames are provided from each sensor for `48` different scenes. Each
 2. Make sure that the data is downloaded to this directory.
 3. Run ``` python3 data_generator.py```. This generates the input point clouds and labels required for training the model It will create a folder **input_files**, where the generated npy files will be saved.
 
+## Single-radar, no-potential setup
+This repository is configured for the single-radar input layout below. It has
+seven channels per point and does not calculate or include the Pointillism
+potential feature:
+
+```
+[x, y, z, radar_feature_1, radar_feature_2, is_radar_0, is_radar_1]
+```
+
+Generate the corresponding training files from one radar with, for example:
+
+```
+python3 single_radar_data_generator.py --sensor 0
+```
+
+This writes files to `single_radar_input_files/`, which is the training input
+directory configured in `config.py`. Then train a new model using
+`python3 RP-net.py`. A checkpoint trained with the former eight-channel,
+potential-enabled input cannot be reused.
+
+Run inference on one radar frame with a newly trained checkpoint:
+
+```
+python3 inference.py --checkpoint checkpoints/epoch_199.pth --radar data/scene13/radar_0/000000.csv --sensor 0 --output predictions/scene13_000000.json
+```
+
 ## Docker File
 We have provided a dockerfile to ease code sharing. The docker is based on 
 - CUDA 10.1
