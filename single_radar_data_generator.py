@@ -54,15 +54,23 @@ def get_bbox_from_json(label_path):
     if not label_data.get("labels"):
         raise ValueError("No labels in %s" % label_path)
 
-    box = label_data["labels"][0]
-    center = [box["center"]["x"], box["center"]["y"], box["center"]["z"]]
-    dimensions = [box["size"]["y"], box["size"]["z"], box["size"]["x"]]
-    yaw = -box["orientation"]["z"]
-    label = np.asarray(dimensions + center + [yaw], dtype=np.float32).reshape(1, 7)
+    labels = []
+    for box in label_data["labels"]:
+        center = [box["center"]["x"], box["center"]["y"], box["center"]["z"]]
+        dimensions = [box["size"]["y"], box["size"]["z"], box["size"]["x"]]
+        yaw = -box["orientation"]["z"]
+        labels.append(dimensions + center + [yaw])
 
-    # RP-net's training script assumes two labels per input.  Duplicate the
-    # available label exactly as the original generator does.
-    return np.pad(label, ((1, 0), (0, 0)), mode="edge")
+    labels = np.asarray(labels, dtype=np.float32)
+    if labels.shape[0] > 2:
+        raise ValueError(
+            "%s contains %d labels, but the current RP-net training and evaluation code supports at most 2"
+            % (label_path, labels.shape[0])
+        )
+
+    # Match data_generator.py: duplicate a one-object frame so the model
+    # always receives two label rows; keep two-object frames unchanged.
+    return np.pad(labels, ((2 - labels.shape[0], 0), (0, 0)), mode="edge")
 
 
 def filter_points(points, radius=0.5):
